@@ -21,6 +21,31 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// Formats a timestamp like chrono's `to_rfc3339()` (`...T...+00:00`), or with a
+/// space separator for news-flash's SQLite text format. The exact `+00:00` suffix
+/// and 3/6/9-digit fraction are needed because our SQL compares these strings
+/// lexicographically against rows written before the jiff port.
+pub fn format_utc(ts: jiff::Timestamp, sep: char) -> String {
+    use std::fmt::Write;
+    let utc = ts.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    let mut text = utc.strftime("%F").to_string();
+    text.push(sep);
+    text.push_str(&utc.strftime("%T").to_string());
+    let nanos = utc.subsec_nanosecond();
+    if nanos != 0 {
+        if nanos % 1_000_000 == 0 {
+            write!(text, ".{:03}", nanos / 1_000_000)
+        } else if nanos % 1_000 == 0 {
+            write!(text, ".{:06}", nanos / 1_000)
+        } else {
+            write!(text, ".{nanos:09}")
+        }
+        .expect("writing to a String cannot fail");
+    }
+    text.push_str("+00:00");
+    text
+}
+
 pub async fn run(config: Config) -> anyhow::Result<()> {
     config.ensure_data_dir()?;
     let engine = engine::Engine::new(&config).await?;
@@ -48,4 +73,16 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     axum::serve(listener, api::router(state)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn format_utc_matches_chrono_text_contract() {
+        let ts: jiff::Timestamp = "2026-09-17T20:20:06.130Z".parse().unwrap();
+        assert_eq!(crate::format_utc(ts, 'T'), "2026-09-17T20:20:06.130+00:00");
+        assert_eq!(crate::format_utc(ts, ' '), "2026-09-17 20:20:06.130+00:00");
+        let whole: jiff::Timestamp = "2026-09-17T20:20:06Z".parse().unwrap();
+        assert_eq!(crate::format_utc(whole, 'T'), "2026-09-17T20:20:06+00:00");
+    }
 }

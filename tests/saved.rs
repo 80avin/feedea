@@ -306,7 +306,7 @@ async fn save_unsave_with_note_and_tags() {
     assert_eq!(saved["total"], 1);
     let months = saved["months"].as_array().unwrap();
     assert_eq!(months.len(), 1);
-    let month = chrono::Utc::now().format("%Y-%m").to_string();
+    let month = jiff::Timestamp::now().strftime("%Y-%m").to_string();
     assert_eq!(months[0]["month"], month);
     let items = months[0]["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);

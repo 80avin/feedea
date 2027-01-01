@@ -24,7 +24,7 @@ pub mod sync;
 /// Timestamps further than this beyond now are treated as publisher errors
 /// (e.g. an item dated 9999-12-31) and clamped back to the present after
 /// ingestion. The allowance covers scheduled posts and clock skew.
-const MAX_FUTURE_ARTICLE_SKEW: chrono::Duration = chrono::Duration::hours(48);
+const MAX_FUTURE_ARTICLE_SKEW: jiff::SignedDuration = jiff::SignedDuration::from_hours(48);
 
 #[derive(Clone)]
 pub struct Engine {
@@ -40,7 +40,7 @@ impl Engine {
         let engine_dir = config.data_dir.join("engine");
         let config_dir = engine_dir.join("config");
         let data_dir = engine_dir.join("data");
-        // news-flash 4 opens its database asynchronously; the builder is no longer blocking.
+        // news-flash 4+ opens its database asynchronously; the builder is no longer blocking.
         let nf = NewsFlash::builder()
             .plugin(PluginID::new("local_rss"))
             .config_dir(&config_dir)
@@ -74,17 +74,17 @@ impl Engine {
         self.mutation_lock.lock().await
     }
 
-    pub async fn last_sync(&self) -> chrono::DateTime<chrono::Utc> {
+    pub async fn last_sync(&self) -> jiff::Timestamp {
         self.nf.last_sync().await
     }
 
     pub async fn keep_articles_days(&self) -> anyhow::Result<Option<i64>> {
         let dur = self.nf.get_keep_articles_duration().await;
-        Ok(dur.map(|d| d.num_days()))
+        Ok(dur.map(|d| d.as_secs() / 86400))
     }
 
     pub async fn set_keep_articles_days(&self, days: Option<i64>) -> anyhow::Result<()> {
-        let dur = days.map(chrono::Duration::days);
+        let dur = days.map(|d| jiff::SignedDuration::from_secs(d.saturating_mul(86400)));
         self.nf.set_keep_articles_duration(dur).await?;
         Ok(())
     }
@@ -308,20 +308,18 @@ impl Engine {
     /// directly because news-flash exposes no API to sanitize stored dates. It
     /// pins upstream's private schema; an upstream migration may break it. No
     /// upstream change is planned; keep the table/column names in sync with
-    /// news-flash 4.0.1.
+    /// news-flash 5.0.1.
     async fn clamp_future_article_dates(&self) -> anyhow::Result<()> {
         let started = std::time::Instant::now();
         let db_path = self.data_dir.join("engine/data/database.sqlite");
         let fixed = tokio::task::spawn_blocking(move || {
             let conn = rusqlite::Connection::open(&db_path)?;
             conn.busy_timeout(std::time::Duration::from_secs(10))?;
-            let now = chrono::Utc::now();
-            // Diesel writes TimestamptzSqlite as zero-padded `%F %T%.f%:z` TEXT in
-            // UTC, so lexicographic comparison is chronological.
-            let cap = (now + MAX_FUTURE_ARTICLE_SKEW)
-                .format("%F %T%.f%:z")
-                .to_string();
-            let present = now.format("%F %T%.f%:z").to_string();
+            let now = jiff::Timestamp::now();
+            // news-flash stores zero-padded `%F %T%.f%:z` TEXT in UTC, so
+            // lexicographic comparison is chronological.
+            let cap = crate::format_utc(now + MAX_FUTURE_ARTICLE_SKEW, ' ');
+            let present = crate::format_utc(now, ' ');
             let date_fixed = conn.execute(
                 "UPDATE articles SET date = ?1 WHERE date > ?2",
                 rusqlite::params![present, cap],
@@ -403,7 +401,7 @@ impl Engine {
         // DELIBERATE PINNED-SCHEMA BYPASS: this writes feed_mapping directly because
         // news-flash exposes no public API to delete a single feed mapping. It pins
         // upstream's private schema; an upstream migration may break it. No upstream
-        // change is planned; keep the column names in sync with news-flash 4.0.1.
+        // change is planned; keep the column names in sync with news-flash 5.0.1.
         let db_path = self.data_dir.join("engine/data/database.sqlite");
         let id = id.to_string();
         let to_category = to_category.to_string();
@@ -1177,7 +1175,7 @@ pub mod tests {
         };
         let headlines = engine.get_headlines(filter).await.unwrap();
         assert_eq!(headlines.len(), 2);
-        let cap = chrono::Utc::now() + chrono::Duration::hours(48);
+        let cap = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48);
         for headline in &headlines {
             assert!(
                 headline.date <= cap,
@@ -1190,7 +1188,7 @@ pub mod tests {
             .iter()
             .find(|h| h.title.as_deref() == Some("Normal Article"))
             .expect("normal article present");
-        assert_eq!(normal.date.format("%Y").to_string(), "2026");
+        assert_eq!(normal.date.strftime("%Y").to_string(), "2026");
         server.stop();
     }
 }

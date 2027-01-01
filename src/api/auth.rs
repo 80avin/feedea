@@ -34,7 +34,10 @@ pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>)
     }
     let token = auth::generate_token();
     let token_hash = auth::sha256_hex(&token);
-    let expires = (chrono::Utc::now() + chrono::Duration::seconds(SESSION_TTL_SECS)).to_rfc3339();
+    let expires = crate::format_utc(
+        jiff::Timestamp::now() + jiff::SignedDuration::from_secs(SESSION_TTL_SECS),
+        'T',
+    );
     let mut app_db = state.app_db.lock().await;
     let _ = app_db.create_session(&token_hash, &expires);
     drop(app_db);

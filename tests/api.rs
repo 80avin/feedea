@@ -490,7 +490,7 @@ async fn saved_and_tag_filters() {
             )
             .unwrap();
         let db = db.lock().await;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = feedea::format_utc(jiff::Timestamp::now(), 'T');
         db.conn.execute(
             "INSERT OR REPLACE INTO saved (article_id, saved_at, updated_at) VALUES (?1, ?2, ?2)",
             rusqlite::params![id, now],

@@ -121,7 +121,7 @@ async fn build_stats(state: &AppState) -> ApiResult<SettingsStats> {
     let articles = crate::engine::queries::total_article_count(&db_path)?;
     let unread = state.engine.nf().unread_count_all().await?;
     let database_size_bytes = state.engine.database_size_bytes().await?;
-    let last_sync = state.engine.last_sync().await.to_rfc3339();
+    let last_sync = state.engine.last_sync().await.to_string();
     Ok(SettingsStats {
         feeds,
         articles,

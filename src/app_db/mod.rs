@@ -6,6 +6,10 @@ pub struct AppDb {
     pub conn: Connection,
 }
 
+fn now_rfc3339() -> String {
+    crate::format_utc(jiff::Timestamp::now(), 'T')
+}
+
 pub fn open(data_dir: &Path) -> anyhow::Result<AppDb> {
     std::fs::create_dir_all(data_dir)?;
     let path = data_dir.join("feedea.sqlite");
@@ -37,7 +41,7 @@ impl AppDb {
     pub fn create_session(&mut self, token_hash: &str, expires_at: &str) -> anyhow::Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO sessions (token_hash, created_at, expires_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![token_hash, chrono::Utc::now().to_rfc3339(), expires_at],
+            rusqlite::params![token_hash, now_rfc3339(), expires_at],
         )?;
         Ok(())
     }
@@ -54,10 +58,7 @@ impl AppDb {
         let mut stmt = self
             .conn
             .prepare("SELECT 1 FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")?;
-        let mut rows = stmt.query(rusqlite::params![
-            token_hash,
-            chrono::Utc::now().to_rfc3339()
-        ])?;
+        let mut rows = stmt.query(rusqlite::params![token_hash, now_rfc3339()])?;
         Ok(rows.next()?.is_some())
     }
 
@@ -139,7 +140,7 @@ impl AppDb {
         note: Option<&str>,
         tags: &[String],
     ) -> anyhow::Result<()> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = now_rfc3339();
         self.conn.execute(
             "INSERT INTO saved (article_id, saved_at, note, updated_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(article_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at",
@@ -163,7 +164,7 @@ impl AppDb {
     }
 
     pub fn ensure_saved(&mut self, article_id: &str) -> anyhow::Result<()> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = now_rfc3339();
         self.conn.execute(
             "INSERT OR IGNORE INTO saved (article_id, saved_at, note, updated_at) VALUES (?1, ?2, NULL, ?2)",
             rusqlite::params![article_id, now],
@@ -282,9 +283,10 @@ mod tests {
     fn session_create_exists_delete_roundtrip() {
         let dir = tmp_dir();
         let mut db = open(&dir).unwrap();
-        let future = chrono::Utc::now() + chrono::Duration::hours(1);
+        let future = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
         assert!(!db.session_exists("tok-hash").unwrap());
-        db.create_session("tok-hash", &future.to_rfc3339()).unwrap();
+        db.create_session("tok-hash", &crate::format_utc(future, 'T'))
+            .unwrap();
         assert!(db.session_exists("tok-hash").unwrap());
         db.delete_session("tok-hash").unwrap();
         assert!(!db.session_exists("tok-hash").unwrap());
@@ -295,8 +297,9 @@ mod tests {
     fn expired_session_does_not_exist() {
         let dir = tmp_dir();
         let mut db = open(&dir).unwrap();
-        let past = chrono::Utc::now() - chrono::Duration::seconds(1);
-        db.create_session("stale", &past.to_rfc3339()).unwrap();
+        let past = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(1);
+        db.create_session("stale", &crate::format_utc(past, 'T'))
+            .unwrap();
         assert!(!db.session_exists("stale").unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -316,7 +319,7 @@ mod tests {
         let dir = tmp_dir();
         let mut db = open(&dir).unwrap();
         let id = "article-1";
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = now_rfc3339();
         db.save_article(id, Some("keep me"), &["tag1".to_string()])
             .unwrap();
         let original_saved_at: String = db
@@ -429,7 +432,7 @@ mod tests {
                 .conn
                 .prepare("INSERT INTO saved (article_id, saved_at, note, updated_at) VALUES (?1, ?2, NULL, ?2)")
                 .unwrap();
-            let now = chrono::Utc::now().to_rfc3339();
+            let now = now_rfc3339();
             for id in &ids {
                 stmt.execute(rusqlite::params![id, now]).unwrap();
             }

@@ -54,7 +54,16 @@ pub fn search(db_path: &Path, query: &str, limit: i64) -> anyhow::Result<Vec<Sea
             article_id: row.get(0)?,
             title: row.get(1)?,
             feed_id: row.get(2)?,
-            date: row.get::<_, chrono::DateTime<chrono::Utc>>(3)?.to_rfc3339(),
+            date: crate::format_utc(
+                row.get::<_, String>(3)?.parse().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?,
+                'T',
+            ),
             thumbnail_url: row.get(4)?,
         })
     })?;
